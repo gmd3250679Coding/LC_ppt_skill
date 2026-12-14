@@ -1,8 +1,8 @@
 interface:
-  display_name: "Inspur PPT Skill"
-  short_description: "生成浪潮/海岳公司风格 PPT 和网页演示"
+  display_name: "Inspur PPT Skill v2.0"
+  short_description: "浪潮与海岳风格 PPT，逐页生图、评分重绘、择优重建可编辑元素，也支持网页演示"
   brand_color: "#0D48CE"
-  default_prompt: "Use $inspur-ppt-skill to create a 浪潮/海岳公司风格 PPT from my outline and materials."
+  default_prompt: "用 $inspur-ppt-skill 根据我的资料逐页生图，评测后重绘低分项，选出最佳稿并交付可编辑的浪潮风格 PPTX。"
 
 policy:
   allow_implicit_invocation: true

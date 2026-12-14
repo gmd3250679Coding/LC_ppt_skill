@@ -17,13 +17,9 @@
 
 ## 制作步骤
 
-1. 根据主题选择模板和页面组合, 先写 8-12 页结构。
-2. 优先保留模板的母版、主题色、页脚和页码体系。
-3. 按目标结构增删页: 封面、目录、章节、正文、案例、总结。
-4. 用可编辑文本框、形状、线条和表格表达内容, 不把整页做成不可编辑图片。
-5. 图片和截图先裁切到 16:9、16:10、4:3 或 1:1 等标准比例。
-6. 如果模板内部元素不可稳定编辑, 使用 artifact-tool 按 `references/artifact-tool-pptx.md` 重建可编辑 PPTX。
-7. 完成后按 `references/pptx-quality-gates.md` 检查标题层级、页码、字体、对齐、溢出、zip 完整性和文本层。
+1. 根据需求、模板映射和来源规划各页。按 [逐页生成与评测](image-review-loop.md) 调用模型出图、直接评测并重绘低分项。
+2. 完成 `select`，再按下方的原生元素重建步骤还原各页。用 [可编辑组件](pptx-components.md) 时将 1280 × 720 的像素坐标换算为相对坐标，页码要避开母版标志。
+3. 模板不适合直接编辑时可按 [artifact-tool 指南](artifact-tool-pptx.md) 重建。交付前执行 [PPTX 质量检查](pptx-quality-gates.md)。
 
 ## AI 产品功能介绍 10 页默认结构
 
@@ -88,6 +84,58 @@
 - 页脚、logo、日期等元素保持位置统一。
 - 表格文字最小不低于 10 pt; 投屏页建议不低于 12 pt。
 - artifact-tool 已验证写法见 `references/artifact-tool-pptx.md`, 不要假设 `frame.left/top` 能直接定位文本。
+
+## 原生元素重建
+
+仅在 [逐页生成与评测](image-review-loop.md) 的 `select` 完成后执行。模型逐张查看 `selected.json` 中 image 对应的实际文件（相对任务目录）。以入选图为布局依据，以用户材料为文字、数据和逻辑的唯一依据。先还原物件层次，再构建文件。
+
+## 模板与布局
+
+- 常规汇报、方案、产品介绍使用 `templates/汇报模板.pptx`。转正与述职改用 `templates/新员工转正汇报模板.pptx`。用户有指定模板则按其要求。两个内置模板保留母版、主题及右下角品牌标识。右下区域横向约 810–950、纵向约 925–975，勿叠放正文。按参考页补齐原生页码与日期。
+- 封面以主标题和副题为主，目录通常 3–5 项。问题页给出结论与证据，架构图按层或链路组织，流程页 4–6 步优先用原生节点与连线。案例页说明背景、措施与真实效果。对比用原生表格，数据用带工作簿的原生图表。
+- 所有文字以源文重排，图像模型生成的错字、重复标签、变形标识不能照搬。背景、形状、连接线、标题、正文、图片、图表按从后到前分层。照片、产品截图、复杂纹理可作为独立图片。优先引用独立素材，只有不含文字、其它元素或敏感信息的视觉区域才可用原图裁剪。PowerPoint 原生裁剪仍保留嵌入的完整素材。不能以整页底图叠透明字、将整图切成几块或把图表栅格化来冒充元素化。
+
+## 由模型写 scene.json
+
+数组按页码排列，每页 `page`、`round` 对应入选记录。坐标 `box` 为 [左, 上, 右, 下]，画布左右、上下均为 0–1000，映射到真实页面宽高。原生对象按 elements 的顺序摆放。每页一个 title，文字直接来自 brief.title。若入选图仍有 blockers，另写 repairs 逐项说明已如何在原生层纠正，完成后再逐条核验。
+
+```json
+[
+  {
+    "page": 1, "round": 2, "layout": 0, "background": "FFFFFF",
+    "elements": [
+      {"type": "title", "box": [56,66,927,159], "color": "0D48CE", "pt": 32},
+      {"type": "line", "box": [56,191,943,191], "pt": 1.5},
+      {"type": "chart", "kind": "bar", "box": [65,257,927,751],
+       "categories": ["NotebookLM","Quake"], "series": [{"name":"页数","values":[15,31]}]},
+      {"type": "text", "box": [65,815,923,870], "text": "本次仅统计两份样例。数据来自本次评测记录。", "pt": 14, "color": "4D4D4D"}
+    ]
+  }
+]
+```
+
+- `title/text` 可设 pt、bold、color、align（left/center/right）、font（西文）、east_asian（中文）。text 需提供 text 字符串。所有对象可设便于编辑的 name。
+- `rect/ellipse/arrow/chevron` 支持 fill 与可编辑 text。`line` 按两端点连线，可设 color、pt。
+- `table` 用等宽二维 rows，首行表头。`chart` 支持 column、bar、line，categories 与各 series.values 数量相同，series 可指定 color。显式写清单位，单系列默认以系列名称为标题，多系列显示图例。可用 caption 指定标题与单位。默认显示数据标签，须在渲染图上核验单位、轴、图例、数字与类别的对应关系。
+- `picture` 用 file 引用相对任务目录的独立素材，或用 crop 指向入选图中的无字区域。crop 同样是 0–1000 的边界坐标，目标 box 保持源区域的实际宽高比。不要把整页图当作 file 传入。
+- 高级版式、可编辑矢量路径、组合、特殊数据图表或用户模板需要专门适配时，在工作目录扩展构建逻辑。仍须依据入选图重建、保留母版、原生文字与数据、进行实际渲染检查。
+
+## 构建和检查
+
+`S` 和 `J` 沿用评测时的技能目录及工作目录。使用新的输出文件名，避免覆盖原模板和以往版本。
+
+```sh
+python3 "$S/scripts/inspur.py" build "$J" --scene "$J/scene.json" --pptx "$J/汇报-v1.pptx" --template "$S/templates/汇报模板.pptx"
+python3 "$S/scripts/inspur.py" check "$J" --pptx "$J/汇报-v1.pptx" --render "$J/proof-v1" --report
+```
+
+`build` 在内存中沿用模板母版和主题，移除原示例页面，按场景创建对象。`check` 检查页数、顶层对象边界、原生标题与 required_text、近整页图片和对象数量。它无法证明事实正确、视觉一致或绝无重叠，必须看图确认。
+
+`--render` 需要 soffice 和 PyMuPDF，目标为新目录。它从实际 PPTX 输出 PDF 及逐页 PNG，macOS 无头预览缺少微软雅黑时用本机黑体回退。无法使用 soffice 时运行不带两个选项的 check，并用 PowerPoint 或可用兼容工具实际渲染。
+
+`--report` 把渲染图和 PDF 文字区域交给 SlidesGen-Bench。标准安装用 `aesthetics_metrics.py` 生成整稿 JSON。若安装了集成 `eval/html_report.py` 的增强版，则调用 `quantitative_eval.py` 生成 JSON 和离线 HTML。多页时用它核查跨页节奏，单页不推断节奏。整稿分和单页选稿分口径各自独立。
+
+对照入选图和原始资料逐页看成稿，修正文字截断、字号、图表数据与标签、对象重叠、页脚、母版或标识问题。只调整原生对象，按新版本重建复核，不再请求整页生图。读 [交付清单](checklist.md)。给用户最终 PPTX 和简洁的选稿说明，列出未达标页、修复情况与尚存限制。工作目录中的原始材料、候选图、审稿记录默认留在本地。
 
 ## 交付检查
 
