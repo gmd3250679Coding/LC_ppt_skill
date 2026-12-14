@@ -122,18 +122,18 @@
 
 ## 构建和检查
 
-`S` 和 `J` 沿用评测时的技能目录及工作目录。使用新的输出文件名，避免覆盖原模板和以往版本。
+`PY`、`S` 和 `J` 沿用评测时的 Python 路径、技能目录及工作目录。使用新的输出文件名，避免覆盖原模板和以往版本。
 
 ```sh
-python3 "$S/scripts/inspur.py" build "$J" --scene "$J/scene.json" --pptx "$J/汇报-v1.pptx" --template "$S/templates/汇报模板.pptx"
-python3 "$S/scripts/inspur.py" check "$J" --pptx "$J/汇报-v1.pptx" --render "$J/proof-v1" --report
+"$PY" "$S/scripts/inspur.py" build "$J" --scene "$J/scene.json" --pptx "$J/汇报-v1.pptx" --template "$S/templates/汇报模板.pptx"
+"$PY" "$S/scripts/inspur.py" check "$J" --pptx "$J/汇报-v1.pptx" --render "$J/proof-v1" --report
 ```
 
 `build` 在内存中沿用模板母版和主题，移除原示例页面，按场景创建对象。`check` 检查页数、顶层对象边界、原生标题与 required_text、近整页图片和对象数量。它无法证明事实正确、视觉一致或绝无重叠，必须看图确认。
 
 `--render` 需要 soffice 和 PyMuPDF，目标为新目录。它从实际 PPTX 输出 PDF 及逐页 PNG，macOS 无头预览缺少微软雅黑时用本机黑体回退。无法使用 soffice 时运行不带两个选项的 check，并用 PowerPoint 或可用兼容工具实际渲染。
 
-`--report` 把渲染图和 PDF 文字区域交给 SlidesGen-Bench。标准安装用 `aesthetics_metrics.py` 生成整稿 JSON。若安装了集成 `eval/html_report.py` 的增强版，则调用 `quantitative_eval.py` 生成 JSON 和离线 HTML。多页时用它核查跨页节奏，单页不推断节奏。整稿分和单页选稿分口径各自独立。
+`--report` 与 `--render` 配合，使用内置脚本对成稿的 PNG 和 PDF 文字框重新测量四项视觉指标，输出渲染目录下的 `deck.json` 与离线 `index.html`。图文对比、色彩和谐、色彩丰富度、复杂度按 15 / 10 / 5 / 5 归一到百分制，整稿取各页平均，多页另列相邻页的平均绝对分差。该分数不含模型内容审稿，与选稿分分开显示。没有渲染条件时仍可查看选稿阶段生成的 `review.html`，明确注明成稿视觉复核尚未完成。
 
 对照入选图和原始资料逐页看成稿，修正文字截断、字号、图表数据与标签、对象重叠、页脚、母版或标识问题。只调整原生对象，按新版本重建复核，不再请求整页生图。读 [交付清单](checklist.md)。给用户最终 PPTX 和简洁的选稿说明，列出未达标页、修复情况与尚存限制。工作目录中的原始材料、候选图、审稿记录默认留在本地。
 

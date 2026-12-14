@@ -246,8 +246,8 @@ def check(path, winners):
     return {"pptx": str(path), "slides": report}
 
 
-def proof(path, folder, count, bench, report):
-    """Render the actual output. Keep the final deck benchmark separate from page selection."""
+def proof(path, folder, winners, report):
+    """Render the actual output. Keep the final visual checks separate from page selection."""
     import pymupdf
     office = shutil.which("soffice") or shutil.which("libreoffice")
     require(office, "未找到 soffice，请使用 PowerPoint 或兼容工具导出整稿并逐页验收")
@@ -271,47 +271,31 @@ def proof(path, folder, count, bench, report):
     subprocess.run([office, "-env:UserInstallation=" + (folder / "office").as_uri(),
                     "--headless", "--convert-to", "pdf", "--outdir", str(folder), str(path)],
                    check=True, env=env, timeout=180, stdout=sys.stderr)
-    target = folder / "Inspur"
-    deck = target / path.stem
-    images = deck / "slide_images"
-    images.mkdir(parents=True)
-    (deck / "detection").mkdir()
-    no_text = []
+    images = folder / "slide_images"
+    images.mkdir()
+    rows, no_text = [], []
     with pymupdf.open(folder / path.with_suffix(".pdf").name) as pdf:
-        require(len(pdf) == count, "渲染页数与入选稿不符")
+        require(len(pdf) == len(winners), "渲染页数与入选稿不符")
         for i, page in enumerate(pdf, 1):
             scale = 1600 / page.rect.width
-            stem = f"slide_{i:04d}"
-            page.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).save(images / (stem + ".png"))
-            boxes = [{"label": "text", "coordinate": [round(v * scale) for v in word[:4]]}
-                     for word in page.get_text("words") if word[4].strip()]
-            if boxes:
-                (deck / "detection" / (stem + ".json")).write_text(json.dumps({"boxes": boxes}))
-            else:
+            image = images / f"slide_{i:04d}.png"
+            page.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).save(image)
+            boxes = []
+            for word in page.get_text("words"):
+                rect = pymupdf.Rect(word[:4]) & page.rect
+                if word[4].strip() and min(rect.width, rect.height) * scale >= 2:
+                    boxes.append([min(1000, max(0, 1000 * v / side)) for v, side in
+                                  zip(rect, (page.rect.width, page.rect.height) * 2)])
+            if not boxes:
                 no_text.append(i)
+            elif report:
+                from visual_metrics import proof_score
+                rows.append({"page": i, "title": winners[i-1]["brief"]["title"],
+                             "image": str(image.relative_to(folder)), "text_boxes": len(boxes),
+                             **proof_score(image, boxes)})
     result = {"proof_images": str(images), "pages_without_text_boxes": no_text}
     if report:
         require(not no_text, f"第 {no_text} 页未提取到文字框，先检查渲染和可编辑性")
-        output = folder / "benchmark"
-        metrics = output / "deck.json"
-        config = bench / "eval/aesthetics_config.json"
-        if (bench / "eval/html_report.py").is_file():
-            command = [str(bench / "eval/quantitative_eval.py"), "--eval-mode", "aesthetics_only",
-                       "--target-folder", str(target), "--aesthetics-config", str(config),
-                       "--output-dir", str(output), "--output-file", metrics.name]
-        else:
-            # Stock SlidesGen-Bench can score rendered images without a quiz database.
-            command = [str(bench / "eval/aesthetics_metrics.py"), str(images),
-                       "--config", str(config), "--compute-score", "--output", str(metrics)]
-        subprocess.run([sys.executable, "-B", *command, "--workers", "1"],
-                       check=True, cwd=bench, stdout=sys.stderr)
-        require(metrics.is_file(), "整稿评测未生成结果")
-        data = json.loads(metrics.read_text(encoding="utf-8"))
-        rows = data.get("results", [data])
-        require(len(rows) == 1 and rows[0].get("num_slides") == count
-                and (rows[0].get("aesthetics_score") or {}).get("total") is not None,
-                "整稿页数或评分不完整，请检查评测日志")
-        result["benchmark_json"] = str(metrics)
-        if (output / "index.html").exists():
-            result["benchmark_html"] = str(output / "index.html")
+        from review_report import write_proof
+        result.update(write_proof(folder, rows))
     return result

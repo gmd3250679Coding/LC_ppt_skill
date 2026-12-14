@@ -18,13 +18,14 @@
 ]
 ```
 
-以下示例中，`S` 为实际安装目录，`J` 为本任务尚未初始化的工作目录。脚本优先使用显式 `--bench-root`，其次读取 `SLIDESGEN_BENCH`，再找当前项目和与技能目录同级的 `SlidesGen-Bench`。请按 [运行环境](../README.md#运行环境) 指定可信的评测项目并安装依赖。脚本优先使用该项目的 `.venv/bin/python`，否则使用当前 Python 环境。初始化锁定阈值、上限与评测器版本。续跑直接用 status。
+以下示例中，`S` 为实际安装目录，`PY` 为按 [运行环境](../README.md#运行环境) 准备的 Python，`J` 是技能目录外的新工作目录。每个 shell 中先设置这三个变量。初始化锁定权重、阈值、上限和内置指标脚本摘要。续跑直接用 status。
 
 ```sh
+PY="$HOME/.local/share/inspur-ppt-skill/venv/bin/python"
 S="$HOME/.codex/skills/inspur-ppt-skill"
 J="$PWD/inspur-run"
-python3 "$S/scripts/inspur.py" init "$J" --brief brief.json --threshold 85 --max-rounds 20
-python3 "$S/scripts/inspur.py" status "$J"
+"$PY" "$S/scripts/inspur.py" init "$J" --brief brief.json --threshold 85 --max-rounds 20
+"$PY" "$S/scripts/inspur.py" status "$J"
 ```
 
 默认 85 分、每页 20 次，用户可指定 0–100 内正阈值和 1–20 次上限。比如要求最多重绘 2 次则含首稿共 3 次。不同页独立计数，用户额外指定总预算时在开始前将额度分配到各页，按更严限制执行。
@@ -34,13 +35,13 @@ python3 "$S/scripts/inspur.py" status "$J"
 **1. 登记并生成。** 先把实际要发送的完整提示词写入文本文件。首稿明确 16:9 正视整页、引用材料、精确文案和数字、主视觉、元素相对位置、阅读顺序、字体色彩、空白区和模板页脚。要求图文分区、保留可拆分边界，去掉无关样机和水印。公司标识在母版还原，生图时留位。相邻页共用视觉基准，但保留内容差异。
 
 ```sh
-python3 "$S/scripts/inspur.py" begin "$J" --page 1 --prompt p01-r01.txt
+"$PY" "$S/scripts/inspur.py" begin "$J" --page 1 --prompt p01-r01.txt
 ```
 
 每个 begin 只能发起一次生成，使用返回的 attempts 作为轮次号。先看参考图，再按工具接口连同提示词送入图像模型，取得一张原始候选图，保存到任务目录，保留原分辨率。不要因工具超时而连续重发。明确失败或返回重复图时登记失败，本次仍占额度。服务不可用时先排除故障，不能空转耗尽额度。
 
 ```sh
-python3 "$S/scripts/inspur.py" fail "$J" --page 1 --attempt 1 --reason "填写实际失败原因"
+"$PY" "$S/scripts/inspur.py" fail "$J" --page 1 --attempt 1 --reason "填写实际失败原因"
 ```
 
 **2. 模型看图审稿。** 直接查看新图，按原始材料逐字核对指定文案和数字，逐处检查图表、遮挡、溢出和品牌。审稿时先独立判断，避免根据目标分倒推分数。模型写 `review.json`，每轮独立。`boxes` 是密贴标题、正文、最小标签及脚注的实际字区，相对画布左上角的 [左,上,右,下]，横纵各归一到 0–1000。覆盖各区域，不挑最清楚的字。完全无字或严重损坏的生成结果登记失败。以下只示意字段，禁止复用示例审稿分。
@@ -62,21 +63,21 @@ python3 "$S/scripts/inspur.py" fail "$J" --page 1 --attempt 1 --reason "填写�
 **3. 在原图上计分。**
 
 ```sh
-python3 "$S/scripts/inspur.py" grade "$J" --page 1 --attempt 1 --image "$J/p01-r01.png" --review p01-r01.json
-python3 "$S/scripts/inspur.py" status "$J" --page 1
+"$PY" "$S/scripts/inspur.py" grade "$J" --page 1 --attempt 1 --image "$J/p01-r01.png" --review p01-r01.json
+"$PY" "$S/scripts/inspur.py" status "$J" --page 1
 ```
 
-`grade` 直接调用项目四个图片指标类。综合分为下列八项按权重加权的平均值。**这是技能 v2.0 的单页选稿标准**，85 是工作阈值，尚未做人类偏好校准。整稿美学得分单独计算。
+`grade` 在当前 Python 进程用 Pillow 直接读取图片，无需外部项目、网络或后台服务。综合分为下列八项按权重加权的平均值。**这是技能 v2.1 的单页选稿标准**，85 是工作阈值，尚未做人类偏好校准。新版的色相采样和复杂度算法有变化，不能与旧版分数直接比较。已完成的 v2.0 任务可以沿用原分查询、选稿和重建，未完成的旧任务不能混入新版评分。
 
 | 分项 | 权重 | 计分依据 |
 |---|---:|---|
 | 内容保真、版式、可读性、品牌 | 25%、15%、15%、10% | 模型对照来源与候选图打分 |
-| 图文对比 | 15% | 实际文字框的归一化平均对比度 × 100 |
-| 色彩和谐 | 10% | 最佳模板距离，目标 0，尺度 1 |
-| 色彩丰富度 | 5% | 目标 26，尺度 40 |
-| 视觉复杂度 | 5% | 子带熵目标 5.4，尺度 1.6 |
+| 图文对比 | 15% | 逐框取相对亮度最亮、最暗各 10% 的均值，按对比度比值的以 21 为底的对数归一并取平均 × 100 |
+| 色彩和谐 | 10% | 以饱和度加权的色相到最佳半圆或互补色扇区的平均距离（度），目标 0，尺度 1 |
+| 色彩丰富度 | 5% | 红绿、黄蓝色差的标准差向量长度加均值向量长度的 0.3 倍，目标 26，尺度 40 |
+| 视觉复杂度 | 5% | 三层灰度细节图的平均信息熵，目标 2 比特，尺度 1.5 |
 
-后三项用 `100 × exp(−0.5 × ((原值 − 目标) / 尺度)²)` 映射，避免单纯堆颜色或纹理。内容保真低于 90、可读性低于 75、比例偏离 16:9 超过 4%，或存在 blockers 时，综合分归零并保留原分 unpenalized。缺指标、坏审稿文件、评测器出错时修正输入后对同图重试 grade，不另开生成轮次。`run.json` 保留完整记录，`candidates/` 保留原图。
+颜色统计使用最长边 384 像素的采样，复杂度从最长边不超过 1280 像素的灰度图开始。原图文字框中对比度最低的位置记为 `raw.weakest_box`，回看原图确认原因。后三项用 `100 × exp(−0.5 × ((原值 − 目标) / 尺度)²)` 映射，避免单纯堆颜色或纹理。内容保真低于 90、可读性低于 75、比例偏离 16:9 超过 4%，或存在 blockers 时，综合分归零并保留原分 unpenalized。缺指标、坏审稿文件、评测器出错时修正输入后对同图重试 grade，不另开生成轮次。`run.json` 保留完整记录，`candidates/` 保留原图。
 
 **4. 模型生成修改提示词并立即重绘。** 根据 status 返回的 action 选择下一步。
 
@@ -92,7 +93,7 @@ python3 "$S/scripts/inspur.py" status "$J" --page 1
 模型以 **best** 为编辑参考。先解阻断问题，再按加权失分选 1–3 处可见问题。提示词写清保留项、画面位置、当前缺陷、具体动作和核对标准，带回原始准确文案。禁止只说“更美观”或机械复制提示语。若最近一轮退步，保留之前优点并换改法。例如“保留左右分栏、标题和全部数字。右列 31 与左列 15 顶边对齐。移走来源注释下的蓝色纹理，改用白底深蓝字，底部留出母版标识。保留样本范围说明。”
 
 ```sh
-python3 "$S/scripts/inspur.py" begin "$J" --page 1 --base 1 --prompt p01-r02.txt
+"$PY" "$S/scripts/inspur.py" begin "$J" --page 1 --base 1 --prompt p01-r02.txt
 ```
 
 `--base` 填当时的 best.round，可早于上一轮。将该轮入选底图和新提示词交给图像模型编辑，再看新图、写新审稿文件并 grade。失败分支同样返回状态表继续。预算用尽后禁止再次生图，包括改名、重新初始化或改用其他生成器。
@@ -100,7 +101,7 @@ python3 "$S/scripts/inspur.py" begin "$J" --page 1 --base 1 --prompt p01-r02.txt
 **5. 汇总选稿。** 先确认所有页都处于 passed 或 limit_best。
 
 ```sh
-python3 "$S/scripts/inspur.py" select "$J"
+"$PY" "$S/scripts/inspur.py" select "$J"
 ```
 
-按每页历史最高综合分选择，同分依次优先无硬伤、较高原分、较高保真、较高可读性、较早轮次。若全有硬伤，只能取原分最佳的构图作为重建参考，在原生层修复并核验所有错误，严禁声称其达标。接着按 [原生元素重建](native-pptx-workflow.md) 制作 PPTX。
+`select` 输出 `selected.json` 和可离线打开的 `review.html`。报告展示入选图与达标状态，可展开各轮查看提示词、分项和问题，包含材料信息，默认仅在本地交付。按每页历史最高综合分选择，同分依次优先无硬伤、较高原分、较高保真、较高可读性、较早轮次。若全有硬伤，只能取原分最佳的构图作为重建参考，在原生层修复并核验所有错误，严禁声称其达标。接着按 [原生元素重建](native-pptx-workflow.md) 制作 PPTX。

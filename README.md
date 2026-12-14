@@ -1,6 +1,6 @@
-# LC-ppt-skill v2.0
+# LC-ppt-skill v2.1
 
-在 Codex 中生成浪潮和海岳风格的可编辑 PPTX，也支持按需制作网页演示。v2.0 先用参考资料生成整页图片，直接审图并针对低分项重绘，最后把入选稿重建为可编辑的文字、形状、表格和图表。
+在 Codex 中生成浪潮和海岳风格的可编辑 PPTX，也支持按需制作网页演示。v2.1 先用参考资料生成整页图片，直接审图并针对低分项重绘，最后把入选稿重建为可编辑的文字、形状、表格和图表。
 
 默认每页 **85/100 分且无阻断问题** 时停止，**每页最多生成 20 次**，首稿与失败调用都计入。到达上限后选取历史最佳稿，标明未达标页。可以在请求中指定阈值及更小的轮次上限。
 
@@ -14,84 +14,54 @@
 
 ## 运行环境
 
-将完整仓库安装到 Codex 的 `skills/inspur-ppt-skill` 目录。原生演示稿的生图、看图审稿、修改提示词和分析页面元素由具备这些能力的模型执行。Python 脚本负责本地计分、状态记录、择优与构建。网页 PPT 沿用原来的 Node.js 流程。
+将安装包解压为 `~/.codex/skills/inspur-ppt-skill/`，确认该目录下直接包含 `SKILL.md`。也可下载仓库的当前分支 ZIP 或浅克隆仓库。避免把 Git 历史、项目虚拟环境、生成记录和旧压缩包一起打包。
 
-在 macOS 或 Linux 上准备 Python 3.12、Node.js 和 unzip。实际渲染需要 PATH 中可用的 soffice。单页指标依赖 [SlidesGen-Bench](https://github.com/yunqiaoyang/SlidesGen-Bench) 的 `eval/aesthetics_metrics.py` 和 `eval/aesthetics_config.json`，不需要下载题库或配置模型 API 密钥。在技能仓库根目录为评测器配置环境，例如使用以下命令。
+v2.1 内置图片计分和离线报告，无需安装或运行 SlidesGen-Bench，无需题库、后台服务或评测 API 密钥。生成图片、看图审稿和拟定重绘提示词仍由具备这些能力的模型完成。安装依赖后，脚本在本机处理图片和任务数据。
+
+| 工作 | 所需工具 |
+|---|---|
+| 任务管理和打包 | macOS 或 Linux 上的 Python 3.10+ |
+| 图片计分、选稿与离线 HTML | Pillow |
+| 原生 PPTX 构建和结构检查 | python-pptx |
+| 可选的成稿渲染与视觉复测 | PyMuPDF 和 PATH 中的 LibreOffice `soffice` |
+| 网页演示及额外的 PPTX 检查 | Node.js 和 unzip |
+
+在技能目录外创建独立环境。已有满足依赖的 Python 时可直接使用。
 
 ```bash
-# 已有评测项目时，将此变量指向现有根目录，跳过克隆和已完成的环境创建。
-export SLIDESGEN_BENCH="$HOME/SlidesGen-Bench"
-git clone --depth 1 --filter=blob:none --sparse https://github.com/yunqiaoyang/SlidesGen-Bench.git "$SLIDESGEN_BENCH"
-git -C "$SLIDESGEN_BENCH" sparse-checkout set eval
-python3.12 -m venv "$SLIDESGEN_BENCH/.venv"
-"$SLIDESGEN_BENCH/.venv/bin/python" -m pip install -r requirements.txt
+S="$HOME/.codex/skills/inspur-ppt-skill"
+V="$HOME/.local/share/inspur-ppt-skill/venv"
+python3 -m venv "$V"
+"$V/bin/python" -m pip install -r "$S/requirements.txt"
 ```
-
-确保 Codex 运行环境可读取 `SLIDESGEN_BENCH`，也可在初始化时传入 `--bench-root`。脚本优先使用评测项目的 `.venv/bin/python`。生成记录和候选图片保存在每个任务的工作目录中。
-
-## 安装结构
-
-安装包必须包含:
-
-```text
-inspur-ppt-skill/
-├── SKILL.md
-├── README.md
-├── requirements.txt
-├── agents/openai.yaml
-├── templates/
-│   ├── 汇报模板.pptx
-│   └── 新员工转正汇报模板.pptx
-├── assets/
-│   └── template-inspur.html
-├── references/
-│   ├── style-guide.md
-│   ├── image-review-loop.md
-│   ├── native-pptx-workflow.md
-│   ├── template-map.md
-│   ├── pptx-components.md
-│   ├── artifact-tool-pptx.md
-│   ├── pptx-quality-gates.md
-│   ├── example-style-summary.md
-│   ├── html-layouts.md
-│   └── checklist.md
-└── scripts/
-    ├── inspur.py
-    ├── native_elements.py
-    ├── inspect-inspur-pptx.mjs
-    └── validate-inspur-deck.mjs
-```
-
-安装版不依赖 `examples/`。如果开发目录存在 `examples/`, 只能作为风格参考, 不要在生成流程里强依赖这些大 PPTX。
 
 ## 安装后自检
 
-在 skill 根目录运行:
-
 ```bash
-test -f SKILL.md
-test -f templates/汇报模板.pptx
-test -f templates/新员工转正汇报模板.pptx
-test -f assets/template-inspur.html
-test -f scripts/validate-inspur-deck.mjs
-test -f scripts/inspect-inspur-pptx.mjs
-test -f scripts/native_elements.py
-test -f references/image-review-loop.md
-python3 scripts/inspur.py --help
+S="$HOME/.codex/skills/inspur-ppt-skill"
+PY="$HOME/.local/share/inspur-ppt-skill/venv/bin/python"
+"$PY" "$S/scripts/inspur.py" --help
+"$PY" -c 'import PIL, pptx'
+test -f "$S/templates/汇报模板.pptx"
+test -f "$S/templates/新员工转正汇报模板.pptx"
 ```
 
-原生 PPTX 工作流还可验证评测环境。
+如需自动复测成稿，另运行 `"$PY" -c 'import pymupdf'` 和 `command -v soffice`。缺少渲染器时可正常选稿、生成 HTML、构建和检查 PPTX 的文档结构。
+
+## 生成轻量安装包
+
+在仓库根目录执行下列命令，使用尚不存在的输出文件名。
 
 ```bash
-test -f "$SLIDESGEN_BENCH/eval/aesthetics_config.json"
-PYTHONPATH="$SLIDESGEN_BENCH/eval" "$SLIDESGEN_BENCH/.venv/bin/python" -c "import aesthetics_metrics, pptx, pymupdf, pyrtools"
+python3 scripts/package_skill.py "$HOME/Downloads/inspur-ppt-skill-v2.1.zip"
 ```
 
-检查失败时先核对相应文件、环境变量与 Python 依赖。
+安装包按清单收录运行脚本、说明、品牌资源和两份 PPTX。脚本将 ZIP 与解压后的文件总大小都限制在 1,000,000 字节以内。通用模板保留 17 页，转正模板提供 12 页可复用版式，已去除个人照片与项目截图，背景图经过压缩。需要完整原稿时，可通过 `build --template` 指定自己的 PPTX。
+
 
 ## 使用方式
 
-在 Codex 中可以这样触发:
+在 Codex 中可直接描述需求。
 
 ```text
 使用 $inspur-ppt-skill 根据材料做一份 10 页左右的 ChatBI 功能介绍 PPT。每页 85 分达标，最多生成 4 次，交付可编辑 PPTX。
@@ -108,12 +78,12 @@ PYTHONPATH="$SLIDESGEN_BENCH/eval" "$SLIDESGEN_BENCH/.venv/bin/python" -c "impor
 ## 默认 PPTX 工作流
 
 1. 依据模板与材料建立逐页事实清单，保留来源、准确文案和数字单位。
-2. 按 [逐页评测流程](references/image-review-loop.md) 登记提示词，由模型出图并审稿。综合分包含模型审稿 65% 和图片实测 35%。这是技能的单页选稿分，整稿美学分另行计算。
-3. 对未达标页，模型根据历史最佳图、具体问题和低分项生成新提示词并重绘。可用 `status` 恢复进度，`select` 汇总入选稿。
+2. 按 [逐页评测流程](references/image-review-loop.md) 登记提示词，由模型出图并审稿。综合分包含模型审稿 65% 和图片实测 35%。这是技能的单页选稿分，成稿的视觉均分另行计算。v2.1 的色相统计和复杂度算法已变更，避免跨版本比较分数。
+3. 对未达标页，模型根据历史最佳图、具体问题和低分项生成新提示词并重绘。可用 `status` 恢复进度，`select` 汇总入选稿到 `selected.json` 并生成单文件 `review.html`，可展开各轮评分与改图提示词。
 4. 按 [元素重建步骤](references/native-pptx-workflow.md) 创建可编辑对象。优先复用汇报或转正模板的母版，复杂版式可用 artifact-tool 适配。
-5. 执行 `build` 和 `check`，按 [质量检查](references/pptx-quality-gates.md) 复核。使用 `check --render <新目录> --report` 可从成稿生成整稿评分 JSON。集成了 `eval/html_report.py` 的增强版评测项目还会生成离线 HTML。
+5. 执行 `build` 和 `check`，按 [质量检查](references/pptx-quality-gates.md) 复核。使用 `check --render <新目录> --report` 可从实际渲染图生成 `deck.json` 和离线 `index.html`，显示逐页视觉分与相邻页分差。选稿和成稿报告均无需联网。
 
-10 页 AI 产品介绍默认结构:
+### 10 页 AI 产品介绍默认结构
 
 1. 封面。
 2. 目录。

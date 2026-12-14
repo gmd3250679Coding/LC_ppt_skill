@@ -2,7 +2,9 @@
 
 # Keep reference decks local; publish only the reusable skill and templates.
 examples/
-templates/
+/templates/*
+!/templates/汇报模板.pptx
+!/templates/新员工转正汇报模板.pptx
 skill使用问题总结.md
 
 # Generated decks and local installation bundles should not be published.

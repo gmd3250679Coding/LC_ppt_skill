@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspur 2.0: agent-driven image loop. The host model generates and reviews images."""
+"""Inspur 2.1: agent-driven image loop. The host model generates and reviews images."""
 import argparse
 import hashlib
 import json
@@ -10,7 +10,7 @@ import shutil
 import sys
 from tempfile import NamedTemporaryFile
 
-VERSION = "2.0"
+VERSION = "2.1"
 WEIGHTS = {"fidelity": 25, "layout": 15, "readability": 15, "brand": 10,
            "contrast": 15, "harmony": 10, "colorfulness": 5, "entropy": 5}
 HINTS = {
@@ -52,52 +52,8 @@ def number(x):
     return type(x) in (int, float) and math.isfinite(x)
 
 
-def bench_path(explicit):
-    supplied = explicit or os.getenv("SLIDESGEN_BENCH")
-    candidates = [Path(supplied).expanduser()] if supplied else [
-        Path.cwd(), *Path.cwd().parents, Path(__file__).resolve().parents[2] / "SlidesGen-Bench"]
-    for root in candidates:
-        if (root / "eval/aesthetics_metrics.py").is_file():
-            return root.resolve()
-    raise ValueError("找不到 SlidesGen-Bench。请用 --bench-root 指定包含 eval/aesthetics_metrics.py 的项目根目录。")
-
-
-def use_runtime(root):
-    """Run dependency-heavy commands in the existing benchmark environment."""
-    py = root / ".venv/bin/python"
-    if py.is_file() and Path(sys.prefix).resolve() != (root / ".venv").resolve():
-        os.execv(str(py), [str(py), "-B", *sys.argv])
-    sys.path.insert(0, str(root / "eval"))
-
-
-def measure(image, boxes):
-    from PIL import Image
-    from aesthetics_metrics import (ColorfulnessMetric, ColorHarmonyMetric,
-                                    FigureGroundContrastMetric, SubbandEntropyMetric)
-    require(isinstance(boxes, list) and boxes, "须标注实际文字框，不能用整页网格代替文字对比度")
-    with Image.open(image) as im:
-        width, height = im.size
-        require(min(im.size) >= 128, "图片分辨率不足")
-        detections = []
-        for box in boxes:
-            require(isinstance(box, list) and len(box) == 4 and all(number(x) for x in box),
-                    "每个文字框须为 [左, 上, 右, 下]，取值 0–1000")
-            x1, y1, x2, y2 = box
-            require(0 <= x1 < x2 <= 1000 and 0 <= y1 < y2 <= 1000, "文字框无效")
-            pixel = [round(v * size / 1000) for v, size in zip(box, [width, height] * 2)]
-            require(pixel[2] - pixel[0] >= 2 and pixel[3] - pixel[1] >= 2, "文字框太小")
-            detections.append({"label": "text", "coordinate": pixel})
-        contrast = FigureGroundContrastMetric.execute(im, detection_boxes=detections)
-        raw = {"contrast": contrast["mean"], "contrast_min": contrast["min"],
-               "harmony": ColorHarmonyMetric.execute(im)["best_distance"],
-               "colorfulness": ColorfulnessMetric.execute(im),
-               "entropy": SubbandEntropyMetric.execute(im).get("subband_entropy")}
-    require(all(number(x) for x in raw.values()), "图片指标缺失，检查 pyrtools 等依赖后对同一张图重试")
-    return raw, [width, height]
-
-
 def score(raw, review, size):
-    # Single-page heuristics, not the deck-level benchmark formula.
+    # Only candidate scores include the model's content and visual review.
     model = {k: review[k] for k in ("fidelity", "layout", "readability", "brand")}
     require(all(number(v) and 0 <= v <= 100 for v in model.values()), "审稿各项须为 0–100 的有限数值")
     require(nonempty(review["evidence"]), "写出对照原文和画面得到的审稿依据")
@@ -110,10 +66,8 @@ def score(raw, review, size):
         blockers.append("内容保真低于 90，按原始材料核对")
     if model["readability"] < 75:
         blockers.append("可读性低于 75，修复文字与遮挡")
-    subs = dict(model, contrast=100 * raw["contrast"],
-                harmony=100 * math.exp(-0.5 * raw["harmony"] ** 2),
-                colorfulness=100 * math.exp(-0.5 * ((raw["colorfulness"] - 26) / 40) ** 2),
-                entropy=100 * math.exp(-0.5 * ((raw["entropy"] - 5.4) / 1.6) ** 2))
+    from visual_metrics import visual_scores
+    subs = {**model, **visual_scores(raw)}
     total = round(sum(subs[k] * w for k, w in WEIGHTS.items()) / 100, 4)
     # Give hard violations zero eligibility. Keep the unpenalized value for diagnosis.
     order = sorted(WEIGHTS, key=lambda k: (100 - subs[k]) * WEIGHTS[k], reverse=True)
@@ -144,15 +98,14 @@ def status(page, state):
             "best": best, "latest": last if last != best else None}
 
 
-def initialize(args, root):
+def initialize(args):
     require(0 < args.threshold <= 100 and 1 <= args.max_rounds <= 20,
             "threshold 范围 (0,100]，max-rounds 范围 1–20")
     brief = read(args.brief)
     require(isinstance(brief, list) and brief, "brief 应为有序的页面数组")
     for p in brief:
         require(all(nonempty(p[k]) for k in ("title", "source", "content")), "每页需 title、source、content")
-    state = {"version": VERSION, "bench_root": str(root),
-             "benchmark_sha256": digest(root / "eval/aesthetics_metrics.py"),
+    state = {"version": VERSION, "metrics_sha256": digest(Path(__file__).with_name("visual_metrics.py")),
              "weights": WEIGHTS, "threshold": args.threshold, "max_rounds": args.max_rounds,
              "pages": [{"page": i, "brief": p, "rounds": []} for i, p in enumerate(brief, 1)]}
     args.job.mkdir(parents=True, exist_ok=True)
@@ -179,6 +132,8 @@ def advance(args, state):
     pages = state["pages"]
     if args.command == "select":
         winners = selected(args.job, state)
+        from review_report import write_review
+        write_review(args.job, state, winners)
         save(args.job / "selected.json", winners)
         return [{"page": w["page"], "image": w["image"], "score": w["score"],
                  "stop": w["stop"], "blockers": w["blockers"]} for w in winners]
@@ -212,6 +167,7 @@ def advance(args, state):
             review = read(args.review)
             sha = digest(args.image)
             require(not any(r.get("sha256") == sha for r in history), "图片与旧轮次重复，使用 fail 登记")
+            from visual_metrics import measure
             raw, size = measure(args.image, review["boxes"])
             graded = score(raw, review, size)
             from PIL import Image
@@ -237,7 +193,6 @@ def main():
         p.add_argument("job", type=lambda v: Path(v).resolve())
         if name == "init":
             p.add_argument("--brief", type=Path, required=True)
-            p.add_argument("--bench-root")
             p.add_argument("--threshold", type=float, default=85)
             p.add_argument("--max-rounds", type=int, default=20)
         if name in ("status", "begin", "grade", "fail"):
@@ -259,22 +214,25 @@ def main():
             p.add_argument("--pptx", type=Path, required=True)
         if name == "check":
             p.add_argument("--render", type=Path, help="Render proof images in a new directory")
-            p.add_argument("--report", action="store_true", help="Run the final deck benchmark on proof images")
+            p.add_argument("--report", action="store_true", help="Score proof images locally and export JSON and offline HTML")
     args = parser.parse_args()
     if args.command == "init":
-        return initialize(args, bench_path(args.bench_root))
+        return initialize(args)
     state_file = args.job / "run.json"
-    if args.command in ("grade", "build", "check"):
-        root = Path(read(state_file)["bench_root"])
-        require(digest(root / "eval/aesthetics_metrics.py") == read(state_file)["benchmark_sha256"],
-                "同一任务须使用相同版本的评测器，请恢复评测项目")
-        use_runtime(root)
     # Serialize modifications even if multiple pages are being generated concurrently.
     import fcntl
     with (args.job / ".loop.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = read(state_file)
-        require(state["version"] == VERSION and state["weights"] == WEIGHTS, "任务版本不匹配")
+        require(state["weights"] == WEIGHTS, "任务权重不匹配")
+        if state["version"] == "2.0":
+            require(args.command in ("status", "select", "build", "check"),
+                    "v2.0 任务仅可查询、选稿和重建，避免将不同版本的分数混入同一轮次历史")
+        else:
+            require(state["version"] == VERSION, "任务版本不匹配")
+            if args.command in ("grade", "begin"):
+                require(state["metrics_sha256"] == digest(Path(__file__).with_name("visual_metrics.py")),
+                        "任务中途本地评分算法发生变化，请先恢复本任务使用的版本")
         if args.command in ("build", "check"):
             from native_elements import build, check
             winners = selected(args.job, state)
@@ -286,13 +244,14 @@ def main():
                 require(not args.report or args.render, "--report 需要指定 --render 目录")
                 if args.render:
                     from native_elements import proof
-                    report.update(proof(args.pptx, args.render, len(winners), root, args.report))
+                    report.update(proof(args.pptx, args.render, winners, args.report))
             return report
         return advance(args, state)
 
 
 if __name__ == "__main__":
+    sys.dont_write_bytecode = True  # Keep the installed skill small and read-only.
     try:
         print(json.dumps(main(), ensure_ascii=False, indent=2, allow_nan=False))
     except (KeyError, ValueError, TypeError, OSError, ImportError) as error:
-        sys.exit(f"inspur v2.0: {error}")
+        sys.exit(f"inspur v{VERSION}: {error}")
